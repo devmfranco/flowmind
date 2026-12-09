@@ -20,11 +20,16 @@ Automatización de procesos internos con bandeja inteligente de solicitudes, par
 
 ## Puesta en marcha
 
-1. Crea un proyecto en [supabase.com](https://supabase.com).
+Las tres apps de Alethia (NexusStock, FlowMind y PulseMetrics) pueden compartir **un solo proyecto de Supabase**, incluso uno que ya tengas: cada una guarda todo en su propio schema (`flowmind`) y no toca `public` ni las tablas de las otras. Así entran en el plan gratis, que permite 2 proyectos activos.
+
+1. Usa un proyecto de Supabase que ya tengas o crea uno en [supabase.com](https://supabase.com).
 2. En **SQL Editor**, ejecuta en orden los archivos de `supabase/migrations/` (o usa `supabase db push` con la CLI).
-3. En **Authentication › URL Configuration**, pon la URL de producción (p. ej. `https://flowmind.vercel.app`) como *Site URL*.
-4. Copia `.env.example` a `.env` y completa `VITE_SUPABASE_URL` y `VITE_SUPABASE_ANON_KEY` (Supabase › Settings › API).
-5. En Vercel, importa este repositorio y agrega las mismas dos variables en **Settings › Environment Variables**. `vercel.json` ya redirige todas las rutas a la app (necesario para `/s/<empresa>`).
+3. En **Project Settings › Data API › Exposed schemas**, agrega `flowmind` (junto a `public`) y guarda.
+4. En **Authentication › URL Configuration**: si es la primera app, pon su URL (p. ej. `https://flowmind.vercel.app`) como *Site URL*; en todo caso, agrega su URL en *Redirect URLs* para que funcionen los correos de confirmación y de cambio de contraseña.
+5. Copia `.env.example` a `.env` y completa `VITE_SUPABASE_URL` y `VITE_SUPABASE_ANON_KEY` (Project Settings › API). Son los mismos para las tres apps si comparten proyecto.
+6. En Vercel, importa este repositorio y agrega las mismas dos variables en **Settings › Environment Variables**. `vercel.json` ya redirige todas las rutas a la app (necesario para el formulario público `/s/<empresa>`).
+
+> Si comparten proyecto, las cuentas de usuario también se comparten: con el mismo correo y contraseña se entra a las tres apps, pero cada una tiene sus propias empresas, roles y datos.
 
 ## Desarrollo
 
