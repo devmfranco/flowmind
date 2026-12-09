@@ -5,7 +5,13 @@
 
 create extension if not exists pgcrypto;
 
-create table public.organizations (
+-- Todo vive en el schema "flowmind" para poder compartir un mismo proyecto de Supabase con otras apps.
+-- En Supabase: Settings › Data API › Exposed schemas → agrega "flowmind".
+create schema if not exists flowmind;
+grant usage on schema flowmind to anon, authenticated;
+
+
+create table flowmind.organizations (
   id            uuid primary key default gen_random_uuid(),
   name          text not null check (length(btrim(name)) between 2 and 120),
   slug          text not null unique check (slug ~ '^[a-z0-9-]{3,60}$'),
@@ -15,53 +21,53 @@ create table public.organizations (
   created_at    timestamptz not null default now()
 );
 
-create table public.memberships (
-  org_id     uuid not null references public.organizations on delete cascade,
+create table flowmind.memberships (
+  org_id     uuid not null references flowmind.organizations on delete cascade,
   user_id    uuid not null references auth.users on delete cascade,
   role       text not null default 'miembro' check (role in ('admin', 'miembro')),
   created_at timestamptz not null default now(),
   primary key (org_id, user_id)
 );
-create index on public.memberships (user_id);
+create index on flowmind.memberships (user_id);
 
-create or replace function public.has_role(o uuid, roles text[] default null)
-returns boolean language sql stable security definer set search_path = public as $$
-  select exists (select 1 from public.memberships m where m.org_id = o and m.user_id = auth.uid() and (roles is null or m.role = any (roles)));
+create or replace function flowmind.has_role(o uuid, roles text[] default null)
+returns boolean language sql stable security definer set search_path = flowmind, public as $$
+  select exists (select 1 from flowmind.memberships m where m.org_id = o and m.user_id = auth.uid() and (roles is null or m.role = any (roles)));
 $$;
 
-create or replace function public.require_role(o uuid, roles text[] default null)
-returns void language plpgsql stable security definer set search_path = public as $$
+create or replace function flowmind.require_role(o uuid, roles text[] default null)
+returns void language plpgsql stable security definer set search_path = flowmind, public as $$
 begin
   if auth.uid() is null then raise exception 'No has iniciado sesión' using errcode = '28000'; end if;
-  if not public.has_role(o, roles) then raise exception 'No tienes permiso para esta acción' using errcode = '42501'; end if;
+  if not flowmind.has_role(o, roles) then raise exception 'No tienes permiso para esta acción' using errcode = '42501'; end if;
 end $$;
 
 -- Pasos (jsonb): [{id, type: 'accion'|'condicion'|'aprobacion'|'notificar', ...}]
-create or replace function public.valid_steps(s jsonb) returns boolean language sql immutable as $$
+create or replace function flowmind.valid_steps(s jsonb) returns boolean language sql immutable as $$
   select jsonb_typeof(s) = 'array' and jsonb_array_length(s) <= 60 and not exists (
     select 1 from jsonb_array_elements(s) e
     where jsonb_typeof(e) <> 'object' or coalesce(e->>'id', '') = '' or coalesce(e->>'type', '') not in ('accion', 'condicion', 'aprobacion', 'notificar')
   );
 $$;
 
-create table public.workflows (
+create table flowmind.workflows (
   id             uuid primary key default gen_random_uuid(),
-  org_id         uuid not null references public.organizations on delete cascade,
+  org_id         uuid not null references flowmind.organizations on delete cascade,
   name           text not null check (length(btrim(name)) between 2 and 120),
   description    text not null default '',
   trigger        text not null check (trigger in ('formulario_alta', 'nueva_solicitud', 'reembolso', 'programado')),
   active         boolean not null default false,
   manual_minutes integer not null default 30 check (manual_minutes between 0 and 100000),
-  steps          jsonb not null default '[]' check (public.valid_steps(steps)),
+  steps          jsonb not null default '[]' check (flowmind.valid_steps(steps)),
   created_at     timestamptz not null default now(),
   updated_at     timestamptz not null default now()
 );
-create index on public.workflows (org_id);
+create index on flowmind.workflows (org_id);
 
-create table public.runs (
+create table flowmind.runs (
   id           uuid primary key default gen_random_uuid(),
-  org_id       uuid not null references public.organizations on delete cascade,
-  workflow_id  uuid references public.workflows on delete set null,
+  org_id       uuid not null references flowmind.organizations on delete cascade,
+  workflow_id  uuid references flowmind.workflows on delete set null,
   workflow_name text not null,
   steps        jsonb not null,  -- copia de los pasos al iniciar: editar el flujo no cambia ejecuciones en curso
   manual_minutes integer not null default 0,
@@ -72,25 +78,25 @@ create table public.runs (
   finished_at  timestamptz,
   started_by   uuid references auth.users on delete set null
 );
-create index on public.runs (org_id, started_at desc);
+create index on flowmind.runs (org_id, started_at desc);
 
-create table public.run_log (
+create table flowmind.run_log (
   id       bigserial primary key,
-  org_id   uuid not null references public.organizations on delete cascade,
-  run_id   uuid not null references public.runs on delete cascade,
+  org_id   uuid not null references flowmind.organizations on delete cascade,
+  run_id   uuid not null references flowmind.runs on delete cascade,
   step_id  text not null,
   at       timestamptz not null default now(),
   status   text not null check (status in ('ok', 'esperando', 'omitido', 'rechazado', 'error')),
   text     text not null,
   user_id  uuid references auth.users on delete set null
 );
-create index on public.run_log (run_id, id);
+create index on flowmind.run_log (run_id, id);
 
 -- Tareas y aprobaciones que esperan a una persona.
-create table public.items (
+create table flowmind.items (
   id          uuid primary key default gen_random_uuid(),
-  org_id      uuid not null references public.organizations on delete cascade,
-  run_id      uuid not null references public.runs on delete cascade,
+  org_id      uuid not null references flowmind.organizations on delete cascade,
+  run_id      uuid not null references flowmind.runs on delete cascade,
   step_id     text not null,
   kind        text not null check (kind in ('tarea', 'aprobacion')),
   assignee    text not null,
@@ -103,11 +109,11 @@ create table public.items (
   decided_by  uuid references auth.users on delete set null,
   decided_at  timestamptz
 );
-create index on public.items (org_id, status, created_at desc);
+create index on flowmind.items (org_id, status, created_at desc);
 
-create table public.tickets (
+create table flowmind.tickets (
   id          uuid primary key default gen_random_uuid(),
-  org_id      uuid not null references public.organizations on delete cascade,
+  org_id      uuid not null references flowmind.organizations on delete cascade,
   text        text not null check (length(btrim(text)) between 3 and 2000),
   from_name   text not null default '',
   from_contact text not null default '',
@@ -118,39 +124,39 @@ create table public.tickets (
   priority    text check (priority in ('alta', 'media', 'baja')),
   corrected   boolean not null default false,
   status      text not null default 'abierto' check (status in ('abierto', 'resuelto')),
-  run_id      uuid references public.runs on delete set null
+  run_id      uuid references flowmind.runs on delete set null
 );
-create index on public.tickets (org_id, created_at desc);
+create index on flowmind.tickets (org_id, created_at desc);
 
 -- Correcciones de las personas: se suman al entrenamiento del clasificador de esa empresa.
-create table public.examples (
+create table flowmind.examples (
   id         bigserial primary key,
-  org_id     uuid not null references public.organizations on delete cascade,
+  org_id     uuid not null references flowmind.organizations on delete cascade,
   text       text not null,
   label      text not null check (label in ('TI', 'RRHH', 'Finanzas', 'Compras', 'Legal')),
   created_at timestamptz not null default now()
 );
-create index on public.examples (org_id);
+create index on flowmind.examples (org_id);
 
 do $$
 declare t text;
 begin
   foreach t in array array['organizations','memberships','workflows','runs','run_log','items','tickets','examples'] loop
-    execute format('alter table public.%I enable row level security', t);
-    execute format('revoke all on public.%I from anon, authenticated', t);
-    execute format('grant select on public.%I to authenticated', t);
+    execute format('alter table flowmind.%I enable row level security', t);
+    execute format('revoke all on flowmind.%I from anon, authenticated', t);
+    execute format('grant select on flowmind.%I to authenticated', t);
     if t <> 'organizations' then
-      execute format('create policy org_read on public.%I for select to authenticated using (public.has_role(org_id))', t);
+      execute format('create policy org_read on flowmind.%I for select to authenticated using (flowmind.has_role(org_id))', t);
     end if;
   end loop;
 end $$;
-create policy org_read on public.organizations for select to authenticated using (public.has_role(id));
-revoke usage, select on all sequences in schema public from anon, authenticated;
+create policy org_read on flowmind.organizations for select to authenticated using (flowmind.has_role(id));
+revoke usage, select on all sequences in schema flowmind from anon, authenticated;
 
 -- ───────────────────────── Motor ─────────────────────────
 
 -- Sustituye {variable} con los datos de entrada.
-create or replace function public.fill(tpl text, input jsonb) returns text language plpgsql immutable as $$
+create or replace function flowmind.fill(tpl text, input jsonb) returns text language plpgsql immutable as $$
 declare k text; v text; out text := coalesce(tpl, '');
 begin
   for k, v in select key, value from jsonb_each_text(coalesce(input, '{}')) loop
@@ -159,7 +165,7 @@ begin
   return out;
 end $$;
 
-create or replace function public.eval_condition(step jsonb, input jsonb) returns boolean language plpgsql immutable as $$
+create or replace function flowmind.eval_condition(step jsonb, input jsonb) returns boolean language plpgsql immutable as $$
 declare v text := coalesce(input->>(step->>'field'), ''); a numeric; b numeric;
 begin
   case step->>'op'
@@ -175,7 +181,7 @@ begin
 end $$;
 
 -- Avanza una ejecución hasta que termina o queda esperando a una persona.
-create or replace function public.advance_run(p_run uuid) returns void language plpgsql security definer set search_path = public as $$
+create or replace function flowmind.advance_run(p_run uuid) returns void language plpgsql security definer set search_path = flowmind, public as $$
 declare r record; s jsonb; n integer; guard integer := 0;
 begin
   select * into r from runs where id = p_run for update;
@@ -222,7 +228,7 @@ begin
   update runs set cursor = r.cursor where id = r.id;
 end $$;
 
-create or replace function public.start_run_internal(p_wf uuid, p_input jsonb, p_user uuid) returns uuid language plpgsql security definer set search_path = public as $$
+create or replace function flowmind.start_run_internal(p_wf uuid, p_input jsonb, p_user uuid) returns uuid language plpgsql security definer set search_path = flowmind, public as $$
 declare w record; rid uuid;
 begin
   select * into w from workflows where id = p_wf;
@@ -233,13 +239,13 @@ begin
   perform advance_run(rid);
   return rid;
 end $$;
-revoke execute on function public.start_run_internal(uuid, jsonb, uuid) from public, anon, authenticated;
-revoke execute on function public.advance_run(uuid) from public, anon, authenticated;
+revoke execute on function flowmind.start_run_internal(uuid, jsonb, uuid) from public, anon, authenticated;
+revoke execute on function flowmind.advance_run(uuid) from public, anon, authenticated;
 
 -- ───────────────────────── Funciones para la app ─────────────────────────
 
-create or replace function public.create_organization(p_name text)
-returns uuid language plpgsql security definer set search_path = public as $$
+create or replace function flowmind.create_organization(p_name text)
+returns uuid language plpgsql security definer set search_path = flowmind, public as $$
 declare o uuid; base text; s text; i integer := 0;
 begin
   if auth.uid() is null then raise exception 'No has iniciado sesión' using errcode = '28000'; end if;
@@ -252,15 +258,15 @@ begin
   return o;
 end $$;
 
-create or replace function public.update_organization(p_org uuid, p_name text, p_intake_open boolean)
-returns void language plpgsql security definer set search_path = public as $$
+create or replace function flowmind.update_organization(p_org uuid, p_name text, p_intake_open boolean)
+returns void language plpgsql security definer set search_path = flowmind, public as $$
 begin
   perform require_role(p_org, array['admin']);
   update organizations set name = btrim(p_name), intake_open = p_intake_open where id = p_org;
 end $$;
 
-create or replace function public.add_member(p_org uuid, p_email text, p_role text)
-returns void language plpgsql security definer set search_path = public as $$
+create or replace function flowmind.add_member(p_org uuid, p_email text, p_role text)
+returns void language plpgsql security definer set search_path = flowmind, public as $$
 declare u uuid;
 begin
   perform require_role(p_org, array['admin']);
@@ -269,24 +275,24 @@ begin
   insert into memberships (org_id, user_id, role) values (p_org, u, p_role) on conflict (org_id, user_id) do update set role = excluded.role;
 end $$;
 
-create or replace function public.remove_member(p_org uuid, p_user uuid)
-returns void language plpgsql security definer set search_path = public as $$
+create or replace function flowmind.remove_member(p_org uuid, p_user uuid)
+returns void language plpgsql security definer set search_path = flowmind, public as $$
 begin
   perform require_role(p_org, array['admin']);
   if p_user = auth.uid() then raise exception 'No puedes quitarte a ti mismo' using errcode = '22023'; end if;
   delete from memberships where org_id = p_org and user_id = p_user;
 end $$;
 
-create or replace function public.list_members(p_org uuid)
+create or replace function flowmind.list_members(p_org uuid)
 returns table (user_id uuid, email text, role text, created_at timestamptz)
-language plpgsql stable security definer set search_path = public as $$
+language plpgsql stable security definer set search_path = flowmind, public as $$
 begin
   perform require_role(p_org);
   return query select m.user_id, u.email::text, m.role, m.created_at from memberships m join auth.users u on u.id = m.user_id where m.org_id = p_org order by m.created_at;
 end $$;
 
-create or replace function public.save_workflow(p_org uuid, p_id uuid, p_name text, p_description text, p_trigger text, p_active boolean, p_manual_minutes integer, p_steps jsonb)
-returns uuid language plpgsql security definer set search_path = public as $$
+create or replace function flowmind.save_workflow(p_org uuid, p_id uuid, p_name text, p_description text, p_trigger text, p_active boolean, p_manual_minutes integer, p_steps jsonb)
+returns uuid language plpgsql security definer set search_path = flowmind, public as $$
 declare wid uuid;
 begin
   perform require_role(p_org, array['admin']);
@@ -302,15 +308,15 @@ begin
   return wid;
 end $$;
 
-create or replace function public.delete_workflow(p_org uuid, p_id uuid)
-returns void language plpgsql security definer set search_path = public as $$
+create or replace function flowmind.delete_workflow(p_org uuid, p_id uuid)
+returns void language plpgsql security definer set search_path = flowmind, public as $$
 begin
   perform require_role(p_org, array['admin']);
   delete from workflows where id = p_id and org_id = p_org;
 end $$;
 
-create or replace function public.start_run(p_org uuid, p_workflow uuid, p_input jsonb)
-returns uuid language plpgsql security definer set search_path = public as $$
+create or replace function flowmind.start_run(p_org uuid, p_workflow uuid, p_input jsonb)
+returns uuid language plpgsql security definer set search_path = flowmind, public as $$
 begin
   perform require_role(p_org);
   if not exists (select 1 from workflows where id = p_workflow and org_id = p_org) then raise exception 'Flujo no encontrado' using errcode = 'P0002'; end if;
@@ -319,8 +325,8 @@ end $$;
 
 -- Completa una tarea o decide una aprobación, y el flujo sigue.
 -- Aprobaciones: si el aprobador del paso es un correo, solo esa persona (o un administrador) decide.
-create or replace function public.resolve_item(p_org uuid, p_item uuid, p_ok boolean, p_note text default null)
-returns void language plpgsql security definer set search_path = public as $$
+create or replace function flowmind.resolve_item(p_org uuid, p_item uuid, p_ok boolean, p_note text default null)
+returns void language plpgsql security definer set search_path = flowmind, public as $$
 declare it record; me text; who text;
 begin
   perform require_role(p_org);
@@ -352,8 +358,8 @@ begin
   perform advance_run(it.run_id);
 end $$;
 
-create or replace function public.stop_run(p_org uuid, p_run uuid)
-returns void language plpgsql security definer set search_path = public as $$
+create or replace function flowmind.stop_run(p_org uuid, p_run uuid)
+returns void language plpgsql security definer set search_path = flowmind, public as $$
 begin
   perform require_role(p_org);
   update runs set status = 'detenido', finished_at = now() where id = p_run and org_id = p_org and status in ('ejecutando', 'esperando');
@@ -363,8 +369,8 @@ begin
 end $$;
 
 -- Solicitud desde el formulario público de la empresa (sin sesión). Límite de 300 por día.
-create or replace function public.submit_request(p_slug text, p_name text, p_contact text, p_text text)
-returns void language plpgsql security definer set search_path = public as $$
+create or replace function flowmind.submit_request(p_slug text, p_name text, p_contact text, p_text text)
+returns void language plpgsql security definer set search_path = flowmind, public as $$
 declare o record;
 begin
   select * into o from organizations where slug = lower(btrim(p_slug)) for update;
@@ -376,14 +382,14 @@ begin
   insert into tickets (org_id, text, from_name, from_contact, channel) values (o.id, left(btrim(p_text), 2000), left(btrim(coalesce(p_name, '')), 120), left(btrim(coalesce(p_contact, '')), 160), 'Formulario');
 end $$;
 
-create or replace function public.intake_info(p_slug text)
-returns table (name text, open boolean) language sql stable security definer set search_path = public as $$
+create or replace function flowmind.intake_info(p_slug text)
+returns table (name text, open boolean) language sql stable security definer set search_path = flowmind, public as $$
   select name, intake_open from organizations where slug = lower(btrim(p_slug));
 $$;
 
 -- Registra una solicitud creada dentro de la app (ya clasificada en el navegador).
-create or replace function public.create_ticket(p_org uuid, p_text text, p_from text, p_channel text, p_label text, p_confidence numeric, p_priority text)
-returns uuid language plpgsql security definer set search_path = public as $$
+create or replace function flowmind.create_ticket(p_org uuid, p_text text, p_from text, p_channel text, p_label text, p_confidence numeric, p_priority text)
+returns uuid language plpgsql security definer set search_path = flowmind, public as $$
 declare tid uuid;
 begin
   perform require_role(p_org);
@@ -393,8 +399,8 @@ begin
 end $$;
 
 -- Guarda la clasificación de una solicitud nueva y, si hay un flujo activo de "nueva solicitud", lo inicia.
-create or replace function public.classify_ticket(p_org uuid, p_ticket uuid, p_label text, p_confidence numeric, p_priority text)
-returns void language plpgsql security definer set search_path = public as $$
+create or replace function flowmind.classify_ticket(p_org uuid, p_ticket uuid, p_label text, p_confidence numeric, p_priority text)
+returns void language plpgsql security definer set search_path = flowmind, public as $$
 declare t record; wf uuid; rid uuid;
 begin
   perform require_role(p_org);
@@ -408,8 +414,8 @@ begin
   end if;
 end $$;
 
-create or replace function public.correct_ticket(p_org uuid, p_ticket uuid, p_label text)
-returns void language plpgsql security definer set search_path = public as $$
+create or replace function flowmind.correct_ticket(p_org uuid, p_ticket uuid, p_label text)
+returns void language plpgsql security definer set search_path = flowmind, public as $$
 declare t record;
 begin
   perform require_role(p_org);
@@ -418,17 +424,17 @@ begin
   insert into examples (org_id, text, label) values (p_org, t.text, p_label);
 end $$;
 
-create or replace function public.set_ticket_status(p_org uuid, p_ticket uuid, p_status text)
-returns void language plpgsql security definer set search_path = public as $$
+create or replace function flowmind.set_ticket_status(p_org uuid, p_ticket uuid, p_status text)
+returns void language plpgsql security definer set search_path = flowmind, public as $$
 begin
   perform require_role(p_org);
   update tickets set status = p_status where id = p_ticket and org_id = p_org;
   if not found then raise exception 'Solicitud no encontrada' using errcode = 'P0002'; end if;
 end $$;
 
-revoke execute on all functions in schema public from public, anon;
-grant execute on all functions in schema public to authenticated;
-revoke execute on function public.start_run_internal(uuid, jsonb, uuid) from authenticated;
-revoke execute on function public.advance_run(uuid) from authenticated;
-grant execute on function public.submit_request(text, text, text, text) to anon, authenticated;
-grant execute on function public.intake_info(text) to anon, authenticated;
+revoke execute on all functions in schema flowmind from public, anon;
+grant execute on all functions in schema flowmind to authenticated;
+revoke execute on function flowmind.start_run_internal(uuid, jsonb, uuid) from authenticated;
+revoke execute on function flowmind.advance_run(uuid) from authenticated;
+grant execute on function flowmind.submit_request(text, text, text, text) to anon, authenticated;
+grant execute on function flowmind.intake_info(text) to anon, authenticated;

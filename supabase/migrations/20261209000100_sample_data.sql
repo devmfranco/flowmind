@@ -1,7 +1,7 @@
 -- Flujos de ejemplo para empezar: onboarding, enrutamiento de solicitudes, reembolsos y conciliación.
 -- Se pueden editar o borrar. Solo funciona en una empresa sin flujos.
-create or replace function public.load_sample_data(p_org uuid)
-returns void language plpgsql security definer set search_path = public as $$
+create or replace function flowmind.load_sample_data(p_org uuid)
+returns void language plpgsql security definer set search_path = flowmind, public as $$
 declare sys text[] := array['Google Workspace', 'Slack', 'Jira', 'GitHub', 'Nómina', 'TSS · alta', 'ARS · seguro médico', 'Control de acceso', 'Zoom', 'Notion', 'HubSpot', 'Inventario de equipo'];
   onboarding jsonb := '[]'; i integer;
 begin
@@ -35,5 +35,5 @@ begin
      {"id":"cb3","type":"notificar","channel":"Teams","to":"Finanzas","message":"Conciliación lista para revisión."}]');
 end $$;
 
-revoke execute on function public.load_sample_data(uuid) from public, anon;
-grant execute on function public.load_sample_data(uuid) to authenticated;
+revoke execute on function flowmind.load_sample_data(uuid) from public, anon;
+grant execute on function flowmind.load_sample_data(uuid) to authenticated;
